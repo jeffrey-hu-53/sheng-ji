@@ -118,11 +118,10 @@ body[data-s=home] #home,body[data-s=multi] #multi,body[data-s=lobby] #lobby,body
 .pl .gone{font-size:14px;background:#0005;color:#fff;border-radius:6px;padding:1px 6px}
 #clock{font-weight:750;color:var(--hot)}#acts #clock{flex:none;font-size:20px;min-width:3.2ch;text-align:right}
 #clock:empty{display:none}
-#box .qr{background:#fff;border-radius:14px;padding:6px;width:min(100%,300px,46vh);justify-self:center}#box .qr svg{display:block;width:100%}
+#box .qr{background:#fff;border-radius:14px;padding:0;overflow:hidden;width:min(100%,380px,58vh);justify-self:center}#box .qr svg{display:block;width:100%}
 #box .cam{position:relative;width:min(100%,300px);aspect-ratio:4/3;justify-self:center;border-radius:14px;overflow:hidden;background:#231a1c;color:#fff;display:grid;place-items:center;text-align:center;font-size:16px}#box .cam.big{aspect-ratio:1}#box .cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #box label.file{display:grid;place-items:center;min-height:46px;border-radius:12px;background:#f0dfcd;font-weight:650;cursor:pointer;text-align:center;padding:4px 12px}#box label.file input{position:absolute;opacity:0;width:1px;height:1px}#box label.file:focus-within{outline:3px solid var(--red)}
-#box .steps{display:grid;gap:12px}#box .steps h3{margin:0}
-@media(max-height:560px) and (min-width:560px){#box.link{width:min(100%,760px)}#box.link .steps{grid-template-columns:1fr 1fr}#box .qr{width:min(100%,62vh)}#box .cam.big{aspect-ratio:4/3}}
+@media(max-height:560px) and (min-width:560px){#box .qr{width:min(100%,62vh)}#box .cam.big{aspect-ratio:4/3}}
 @media(max-height:480px){#lobby h1{display:none}#mid.end{left:34%;padding:10px 14px!important;gap:5px}}
 @media(max-height:560px) and (min-width:560px){body[data-s=lobby] #lobby{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:auto;column-gap:20px;row-gap:10px;align-content:start}#lobby>*{width:100%}#lobby h1{display:none}#seats{grid-column:1;grid-row:1/6;align-self:start}#lobby>:not(#seats,h1){grid-column:2}#add{min-height:50px}#lobby p{font-size:16px}#start{min-height:50px}}
 
@@ -13503,7 +13502,9 @@ function pack(sdp, id) { // [version, id, id, ufrag, password, fingerprint, addr
   text(line(sdp, /a=ice-ufrag:(\S+)/)); text(line(sdp, /a=ice-pwd:(\S+)/));
   out.push(...line(sdp, /a=fingerprint:sha-256 (\S+)/i).split(':').map(h => parseInt(h, 16)));
   const all = [...sdp.matchAll(/a=candidate:\S+ 1 udp \d+ (\S+) (\d+) typ host/gi)].map(m => ({ a: m[1], port: +m[2] })), rank = c => LOCAL.test(c.a) ? 0 : c.a.endsWith('.local') ? 1 : c.a.includes(':') ? 3 : 2;
-  for (const c of all.sort((a, b) => rank(a) - rank(b)).slice(0, 4)) {
+  all.sort((a, b) => rank(a) - rank(b));
+  // Phones also list several long IPv6 addresses. They make the code too fine to scan, and the same Wi-Fi never needs them, so use them only when there is nothing shorter.
+  const short = all.filter(c => rank(c) < 3); for (const c of short.length ? short.slice(0, 3) : all.slice(0, 2)) {
     let k, a;
     if (/^\d+(\.\d+){3}$/.test(c.a)) { k = 4; a = c.a.split('.').map(Number); }
     else if (/^[0-9a-f-]{36}\.local$/i.test(c.a)) { k = 16; a = c.a.slice(0, 36).replace(/-/g, '').match(/../g).map(h => parseInt(h, 16)); }
@@ -13880,38 +13881,51 @@ return { pack, unpack, offer, answer };
   /* ---------- joining by scanning codes ---------- */
   let linking = null; // what to stop when the sheet closes
   const stopLink = () => { const l = linking; linking = null; l?.(); };
-  const qr = text => { const q = qrcode(0, 'L'); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 4, margin: 12, scalable: true }); };
+  const qr = text => { const q = qrcode(0, 'L'); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 4, margin: 16, scalable: true }); };
   const read = (src, w, h, most) => { // any code in this picture, or null
     const k = Math.min(1, most / Math.max(w, h)), c = document.createElement('canvas'); c.width = w * k; c.height = h * k; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, c.width, c.height);
     return jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'dontInvert' })?.data || null;
   };
+  // Android's own code reader copes with blur and distance better than jsQR. iPhones don't offer it to web pages.
+  let reader; const native = async src => { try { reader ??= new BarcodeDetector({ formats: ['qr_code'] }); return (await reader.detect(src))[0]?.rawValue || null; } catch { return null; } };
   // Opens the camera. Also needed before making a code: browsers hide the phone's Wi-Fi address from pages without camera access.
-  async function openCamera() { try { return await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } } }); } catch { return null; } }
+  async function openCamera() {
+    try { const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } } }); s.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => { }); return s; } catch { return null; }
+  }
+  const closeCamera = s => s?.getTracks().forEach(t => t.stop());
   function scan(stream, box, found) { // calls found(text) for each code seen; returns a function that stops
     let on = true, v = null;
     if (stream) {
       v = document.createElement('video'); v.playsInline = true; v.muted = true; v.srcObject = stream; box.replaceChildren(v); v.play().catch(() => { });
-      const look = () => { if (!on) return; if (v.readyState >= 2 && v.videoWidth) { const t = read(v, v.videoWidth, v.videoHeight, 800); if (t && on) found(t); } setTimeout(look, 140); }; look();
+      const look = async () => { if (!on) return; if (v.readyState >= 2 && v.videoWidth) { const t = await native(v) || (on && read(v, v.videoWidth, v.videoHeight, 800)); if (t && on) found(t); } setTimeout(look, 100); }; look();
     } else box.innerHTML = '<p>The camera isn\'t available here. Take a photo of the code instead.</p>';
-    return () => { on = false; stream?.getTracks().forEach(t => t.stop()); };
+    return () => { on = false; closeCamera(stream); };
   }
   const photo = '<label class="file">Take a photo of the code instead<input type="file" accept="image/*" capture="environment" id="pic"></label>';
-  const onPhoto = found => { $('pic').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const b = await createImageBitmap(f); let t = null; for (const m of [1000, 1800, 600]) if ((t = read(b, b.width, b.height, m))) break; t ? found(t) : toast('No code found in that photo. Try again, closer.'); } catch { toast("Couldn't read that photo"); } }; };
+  const onPhoto = found => { $('pic').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const b = await createImageBitmap(f); let t = await native(b); if (!t) for (const m of [1000, 1800, 600]) if ((t = read(b, b.width, b.height, m))) break; t ? found(t) : toast('No code found in that photo. Try again, closer.'); } catch { toast("Couldn't read that photo"); } }; };
   const page = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : ''; // lets the phone's own camera app open the game
 
-  async function addPlayer() { // host: show our code and watch for theirs, on one screen
+  async function addPlayer() { // host: show our code, then scan theirs. The camera is off while our code is up.
     stopLink(); let over = false, stopCam = null, o = null, t = 0; linking = () => { over = true; stopCam?.(); o?.stop(); clearTimeout(t); };
-    sheet('<h2>Add a player</h2><p>Allow the camera if your phone asks.</p>'); const cam = await openCamera(); if (over) return cam?.getTracks().forEach(t => t.stop());
-    try { o = await LINK.offer(ch => { room?.connect(ch); if (over) return; stopLink(); closeSheet(); toast('Player connected'); }); } catch { stopLink(); cam?.getTracks().forEach(t => t.stop()); return problem('This browser can\'t connect phones directly. Try Safari or Chrome.', addPlayer); }
-    if (over) { o.stop(); return cam?.getTracks().forEach(t => t.stop()); }
-    sheet(`<h2>Add a player</h2><div class="steps"><section style="display:grid;gap:8px"><h3>1. They scan this</h3><p>${page ? 'With their camera, or Join game.' : 'They open the game and press Join game.'}</p><div class="qr" id="mine">${qr(page + o.code)}</div></section><section style="display:grid;gap:8px"><h3>2. Point this phone at their code</h3><div class="cam" id="cam"></div>${photo}</section></div><button id="x">Cancel</button>`);
-    $('box').classList.add('link'); $('mine').dataset.code = page + o.code; $('x').onclick = closeSheet;
-    let busy = false; const found = async text => {
-      if (busy) return; if (!/#a-/.test(text)) return; busy = true;
-      try { if (!await o.accept(text)) { busy = false; return toast('That code is from an earlier try. They need to scan this one first.'); } } catch { busy = false; return toast("Couldn't read that code. Try again."); }
-      stopCam(); if (over) return; $('cam').innerHTML = '<p>Connecting…</p>'; t = setTimeout(() => { if (!over) { stopLink(); problem('The phones couldn\'t reach each other. Check that both are on the same Wi-Fi. Guest Wi-Fi often blocks this; one phone\'s hotspot works too.', addPlayer); } }, 15000);
+    sheet('<h2>Add a player</h2><p>Allow the camera if your phone asks. It opens for a moment so the other phone can find this one.</p>'); const cam = await openCamera(); if (over) return closeCamera(cam);
+    try { o = await LINK.offer(ch => { room?.connect(ch); if (over) return; stopLink(); closeSheet(); toast('Player connected'); }); } catch { stopLink(); return problem('This browser can\'t connect phones directly. Try Safari or Chrome.', addPlayer); } finally { closeCamera(cam); }
+    if (over) return o.stop();
+    const mine = () => {
+      stopCam?.(); stopCam = null; sheet(`<h2>1. They scan this</h2><p>${page ? 'With their camera, or with Join game.' : 'They open the game and press Join game.'} Then their phone shows a code too.</p><div class="qr" id="mine">${qr(page + o.code)}</div><button class="main" id="next">Next: scan their code</button><button id="x">Cancel</button>`);
+      $('mine').dataset.code = page + o.code; $('x').onclick = closeSheet; $('next').onclick = theirs;
     };
-    stopCam = scan(cam, $('cam'), found); onPhoto(found);
+    const theirs = async () => {
+      sheet(`<h2>2. Scan their code</h2><p>Point this phone at the code on theirs.</p><div class="cam big" id="cam"><p>Allow the camera if your phone asks.</p></div>${photo}<button id="back">Show my code again</button><button id="x">Cancel</button>`);
+      $('x').onclick = closeSheet; $('back').onclick = mine; const box = $('cam'); let busy = false;
+      const found = async text => {
+        if (busy || over) return; if (!/#a-/.test(text)) return; busy = true;
+        try { if (!await o.accept(text)) { busy = false; return toast('That code is from an earlier try. They need to scan yours again.'); } } catch { busy = false; return toast("Couldn't read that code. Try again."); }
+        stopCam?.(); if (over) return; sheet('<h2>Connecting…</h2><p>Keep both phones open.</p><button id="x">Cancel</button>'); $('x').onclick = closeSheet;
+        t = setTimeout(() => { if (!over) { stopLink(); problem('The phones couldn\'t reach each other. Check that both are on the same Wi-Fi. Guest Wi-Fi often blocks this; one phone\'s hotspot works too.', addPlayer); } }, 15000);
+      };
+      onPhoto(found); const c = await openCamera(); if (over || busy || !box.isConnected) return closeCamera(c); stopCam = scan(c, box, found);
+    };
+    mine();
   }
   function problem(text, retry) { sheet(`<h2>Not connected</h2><p>${text}</p><button class="main" id="ok">Try again</button><button id="x">Cancel</button>`); $('x').onclick = closeSheet; $('ok').onclick = retry; }
   async function joinGame(offer) { // guest: read the host's code, then show ours
@@ -13924,7 +13938,7 @@ return { pack, unpack, offer, answer };
     if (offer) return respond(offer);
     sheet(`<h2>Scan the host's code</h2><p>The host presses Add a player to show it.</p><div class="cam big" id="cam"><p>Allow the camera if your phone asks.</p></div>${photo}<button id="x">Cancel</button>`); $('x').onclick = closeSheet;
     let busy = false; const found = text => { if (busy || over) return; if (!/#j-/.test(text)) return; busy = true; $('cam').style.outline = '4px solid #e2a51f'; respond(text); }; onPhoto(found);
-    const cam = await openCamera(); if (over) return cam?.getTracks().forEach(t => t.stop()); stopCam = scan(cam, $('cam'), found);
+    const cam = await openCamera(); if (over || busy) return closeCamera(cam); stopCam = scan(cam, $('cam'), found);
   }
 
   function take(m) {
