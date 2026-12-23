@@ -13528,6 +13528,13 @@ function unpack(code, type) {
     `a=fingerprint:sha-256 ${hex(fp).join(':').toUpperCase()}`, `a=setup:${type === 'offer' ? 'actpass' : 'active'}`, 'a=mid:0', 'a=sctp-port:5000', 'a=max-message-size:262144', ''].join('\r\n');
   return { id: [b[1], b[2]], sdp, cands: cands.map(candidate => ({ candidate, sdpMid: '0', sdpMLineIndex: 0 })) };
 }
+// The addresses in a code, with a hidden one (.local) as null
+const addresses = code => unpack(code.match(/#[ja]-([\w-]+)$/)[1], 'offer').cands.map(c => c.candidate.split(' ')[4]).map(a => a.endsWith('.local') ? null : a);
+// The likeliest reason two phones couldn't connect: 'hidden', 'apart' (different networks) or 'blocked'
+function reason(mine, theirs) {
+  const net = list => list.filter(a => a && LOCAL.test(a)).map(a => a.split('.').slice(0, 3).join('.')), a = net(mine), b = net(theirs);
+  if (![...mine, ...theirs].some(Boolean)) return 'hidden'; return a.length && b.length && !a.some(n => b.includes(n)) ? 'apart' : 'blocked';
+}
 const gathered = pc => new Promise(r => { const ok = () => pc.iceGatheringState === 'complete' && r(); pc.addEventListener('icegatheringstatechange', ok); setTimeout(r, 2500); ok(); });
 // tells you once the connection opens, and closes the channel if it later dies
 function watch(pc, dc, open) {
@@ -13538,15 +13545,21 @@ function watch(pc, dc, open) {
 
 // Host side: { code, accept(answer), stop() }
 async function offer(open) {
-  const pc = new RTCPeerConnection(CFG), dc = pc.createDataChannel('sj'), id = [...crypto.getRandomValues(new Uint8Array(2))]; let used = false, done = false;
-  watch(pc, dc, d => { done = true; open(d); }); await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
+  const pc = new RTCPeerConnection(CFG), dc = pc.createDataChannel('sj'), id = [...crypto.getRandomValues(new Uint8Array(2))]; let used = false, done = false, again = 0, theirs = [];
+  watch(pc, dc, d => { done = true; clearInterval(again); open(d); }); await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
+  const code = '#j-' + pack(pc.localDescription.sdp, id);
   return {
-    code: '#j-' + pack(pc.localDescription.sdp, id),
+    code,
     async accept(text) { // true once this offer's answer has been taken
       const m = text.match(/#a-([\w-]+)$/); if (!m || used) return false; const a = unpack(m[1], 'answer'); if (a.id.join() !== id.join()) return false;
-      used = true; await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp }); for (const c of a.cands) await pc.addIceCandidate(c).catch(() => { }); return true;
+      used = true; await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp }); theirs = addresses(m[0]);
+      const go = () => { if (!done && pc.signalingState !== 'closed') for (const c of a.cands) pc.addIceCandidate(c).catch(() => { }); }; go(); again = setInterval(go, 3000); return true; // looking up a hidden address can fail the first time
     },
-    stop() { if (!done) pc.close(); }
+    async trouble() { // why it hasn't connected, and what to show for it
+      let heard = 0; try { (await pc.getStats()).forEach(s => { if (s.type === 'candidate-pair') heard += (s.requestsReceived || 0) + (s.responsesReceived || 0); }); } catch { }
+      const mine = addresses(code), list = a => a.map(x => x || 'hidden').join(', ') || 'none'; return { why: reason(mine, theirs), details: `this phone ${list(mine)}; their phone ${list(theirs)}; ${heard ? 'some' : 'no'} messages got through` };
+    },
+    stop() { clearInterval(again); if (!done) pc.close(); }
   };
 }
 // Guest side: { code, stop() }
@@ -13559,7 +13572,7 @@ async function answer(text, open) {
   return { code: '#a-' + pack(pc.localDescription.sdp, o.id), stop() { clearInterval(again); if (!done) pc.close(); } };
 }
 
-return { pack, unpack, offer, answer };
+return { pack, unpack, addresses, reason, offer, answer };
 })();
 </script>
 <script>
@@ -13928,7 +13941,7 @@ return { pack, unpack, offer, answer };
   async function gotReply(text) {
     let o = null; try { o = await takeReply(text.match(/#a-[\w-]+/)[0]); } catch { return toast("Couldn't read that reply. Ask them to send it again."); }
     if (!o) return toast('That reply is for an older link. Send them a new one.');
-    toast('Connecting…'); setTimeout(() => { if (room && invites.includes(o)) { invites = invites.filter(i => i !== o); o.stop(); problem('The phones couldn\'t reach each other. Check that both are on the same Wi-Fi and that they kept the game open, then send a new link. Scanning codes is more dependable.', addPlayer); } }, 20000);
+    toast('Connecting…'); setTimeout(async () => { const text = await unreachable(o); if (room && invites.includes(o)) { invites = invites.filter(i => i !== o); o.stop(); problem(text, addPlayer); } }, 25000);
   }
   const mailbox = () => { if (!room) return; const t = store.get('reply'); if (t) { store.set('reply', null); gotReply(t); } }; // left here by the tab a reply opened in
   addEventListener('storage', mailbox); setInterval(mailbox, 1000);
@@ -13954,19 +13967,29 @@ return { pack, unpack, offer, answer };
         if (busy || over) return; if (!/#a-/.test(text)) return; busy = true;
         try { if (!await o.accept(text)) { busy = false; return toast('That code is from an earlier try. They need to scan yours again.'); } } catch { busy = false; return toast("Couldn't read that code. Try again."); }
         stopCam?.(); if (over) return; sheet('<h2>Connecting…</h2><p>Keep both phones open.</p><button id="x">Cancel</button>'); $('x').onclick = closeSheet;
-        t = setTimeout(() => { if (!over) { stopLink(); problem('The phones couldn\'t reach each other. Check that both are on the same Wi-Fi. Guest Wi-Fi often blocks this; one phone\'s hotspot works too.', addPlayer); } }, 15000);
+        t = setTimeout(async () => { const text = await unreachable(o); if (!over) { stopLink(); problem(text, addPlayer); } }, 25000);
       };
       onPhoto(found); const c = await openCamera(); if (over || busy || !box.isConnected) return closeCamera(c); stopCam = scan(c, box, found);
     };
     mine();
   }
+  // Chrome can refuse a page the local network, and then nothing connects.
+  const refused = async () => { try { return (await navigator.permissions.query({ name: 'local-network' })).state === 'denied'; } catch { return false; } };
+  const ALLOW = 'This browser may be blocking the game from your Wi-Fi. In its settings for this site, allow Local network.';
+  async function unreachable(o) { // what to tell the host
+    const { why, details } = await o.trouble(), no = await refused();
+    return { hidden: 'Neither phone could see the other\'s Wi-Fi address. Try again, and allow the camera on both phones: browsers hide the address without it.',
+      apart: 'The phones look like they\'re on different networks, even if the Wi-Fi name is the same. Check that neither is on guest Wi-Fi or a VPN, then try again.',
+      blocked: 'Something is blocking the two phones from reaching each other. Turn off any VPN on both, check that neither is on guest Wi-Fi, and make sure they kept the game open.' }[why] + (no ? ' ' + ALLOW : '') + `</p><p id="details" style="font-size:15px">Details: ${esc(details)}.`;
+  }
   function problem(text, retry) { sheet(`<h2>Not connected</h2><p>${text}</p><button class="main" id="ok">Try again</button><button id="x">Cancel</button>`); $('x').onclick = closeSheet; $('ok').onclick = retry; }
   async function joinGame(offer) { // guest: read the host's code, then show ours
     if (!named()) return; stopLink(); let over = false, stopCam = null, a = null; linking = () => { over = true; stopCam?.(); a?.stop(); };
     const respond = async text => {
-      try { a = await LINK.answer(text, ch => { if (over) return ch.close(); linking = null; stopCam?.(); closeSheet(); attach(ch); }); } catch { stopLink(); return problem('That code didn\'t work. Ask the host to press Add a player again.', () => joinGame()); }
-      stopCam?.(); if (over) return a.stop(); if (location.hash) history.replaceState(null, '', location.pathname);
-      sheet(`<h2>${page ? 'One more step' : 'Show this to the host'}</h2>${page ? '<button class="main" id="send">Send my reply to the host</button><p>Then come back here and keep this page open. Or, if you\'re together, hold this code in front of the host\'s camera.</p>' : '<p>Hold it in front of the host\'s camera. The game opens by itself.</p>'}<div class="qr" id="mine">${qr(a.code)}</div><button id="redo">Scan the host's code again</button><button id="x">Cancel</button>`); $('mine').dataset.code = a.code; if ($('send')) $('send').onclick = e => share('Tap this to let me into the game:', page + a.code, e.target); $('x').onclick = () => { closeSheet(); if (!M) invite(null); }; $('redo').onclick = () => joinGame();
+      let cam = null; if (offer) { sheet('<h2>Join game</h2><p>Allow the camera if your phone asks. It opens for a moment so the two phones can find each other.</p><button id="x">Cancel</button>'); $('x').onclick = closeSheet; cam = await openCamera(); if (over) return closeCamera(cam); }
+      try { a = await LINK.answer(text, ch => { if (over) return ch.close(); linking = null; stopCam?.(); closeSheet(); attach(ch); }); } catch { stopLink(); return problem('That code didn\'t work. Ask the host to press Add a player again.', () => joinGame()); } finally { closeCamera(cam); }
+      stopCam?.(); if (over) return a.stop(); const no = await refused(); if (over) return a.stop(); if (location.hash) history.replaceState(null, '', location.pathname);
+      sheet(`<h2>${page ? 'One more step' : 'Show this to the host'}</h2>${page ? '<button class="main" id="send">Send my reply to the host</button><p>Then come back here and keep this page open. Or, if you\'re together, hold this code in front of the host\'s camera.</p>' : '<p>Hold it in front of the host\'s camera. The game opens by itself.</p>'}${no ? `<p><b>${ALLOW}</b></p>` : ''}<div class="qr" id="mine">${qr(a.code)}</div><button id="redo">Scan the host's code again</button><button id="x">Cancel</button>`); $('mine').dataset.code = a.code; if ($('send')) $('send').onclick = e => share('Tap this to let me into the game:', page + a.code, e.target); $('x').onclick = () => { closeSheet(); if (!M) invite(null); }; $('redo').onclick = () => joinGame();
     };
     if (offer) return respond(offer);
     sheet(`<h2>Scan the host's code</h2><p>The host presses Add a player to show it.</p><div class="cam big" id="cam"><p>Allow the camera if your phone asks.</p></div>${photo}<button id="x">Cancel</button>`); $('x').onclick = closeSheet;
