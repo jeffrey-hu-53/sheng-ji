@@ -124,6 +124,7 @@ body[data-s=home] #home,body[data-s=multi] #multi,body[data-s=lobby] #lobby,body
 @media(max-height:560px) and (min-width:560px){#box .qr{width:min(100%,62vh)}#box .cam.big{aspect-ratio:4/3}}
 @media(max-height:480px){#lobby h1{display:none}#mid.end{left:34%;padding:10px 14px!important;gap:5px}}
 @media(max-height:560px) and (min-width:560px){body[data-s=lobby] #lobby{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:auto;column-gap:20px;row-gap:10px;align-content:start}#lobby>*{width:100%}#lobby h1{display:none}#seats{grid-column:1;grid-row:1/6;align-self:start}#lobby>:not(#seats,h1){grid-column:2}#add{min-height:50px}#lobby p{font-size:16px}#start{min-height:50px}}
+#box label{display:grid;gap:4px;font-size:15px}#box .paste{min-height:46px;border:1px solid #b59a86;border-radius:12px;padding:0 12px;background:#fff;color:var(--ink);font-size:16px;width:100%;user-select:text;-webkit-user-select:text}
 
 </style></head><body data-s="home">
 <section class="scr front" id="home">
@@ -13872,7 +13873,7 @@ return { pack, unpack, offer, answer };
   }
   setInterval(() => { if (ws?.readyState === 'open') try { ws.send('ping'); } catch { } }, 4000);
   function home() {
-    const w = ws; ws = null; if (room) { room.close(); room = null; } else if (w) setTimeout(() => { try { w.close(); } catch { } }, 200);
+    const w = ws; ws = null; if (room) { room.close(); room = null; invites.forEach(o => o.stop()); invites = []; } else if (w) setTimeout(() => { try { w.close(); } catch { } }, 200);
     M = V = null; sel.clear(); closeSheet(); $('net').classList.remove('on'); document.title = 'Sheng Ji'; if (location.hash) history.replaceState(null, '', location.pathname); invite(null); show('multi');
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && M) stayAwake(); });
@@ -13905,7 +13906,39 @@ return { pack, unpack, offer, answer };
   const onPhoto = found => { $('pic').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const b = await createImageBitmap(f); let t = await native(b); if (!t) for (const m of [1000, 1800, 600]) if ((t = read(b, b.width, b.height, m))) break; t ? found(t) : toast('No code found in that photo. Try again, closer.'); } catch { toast("Couldn't read that photo"); } }; };
   const page = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : ''; // lets the phone's own camera app open the game
 
-  async function addPlayer() { // host: show our code, then scan theirs. The camera is off while our code is up.
+  /* Join links. A link carries what the host's code carries, so it works for one person. Their phone then makes a reply that has to
+     reach this page: they send it back, and the host taps it (it opens in a new tab, which passes it here) or pastes it. */
+  let invites = []; // links sent and not yet used
+  async function takeReply(text) { for (const o of invites) if (await o.accept(text)) return o; return null; }
+  async function share(title, url, button) {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) try { await navigator.share({ text: title, url }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+    try { await navigator.clipboard.writeText(`${title} ${url}`); toast('Copied. Paste it in a message.'); } catch { const i = document.createElement('input'); i.className = 'paste'; i.readOnly = true; i.value = url; button.after(i); i.select(); toast('Copy this link and send it'); } return true;
+  }
+  function addPlayer() {
+    if (!page) return scanPlayer();
+    sheet('<h2>Add a player</h2><button class="main" id="byScan">They\'re next to me: scan codes</button><button id="byLink">Send them a join link</button><p>Everyone still has to be on the same Wi-Fi.</p><button id="x">Cancel</button>');
+    $('x').onclick = closeSheet; $('byScan').onclick = scanPlayer; $('byLink').onclick = linkPlayer;
+  }
+  async function linkPlayer() {
+    let o; sheet('<h2>Send a join link</h2><p>Allow the camera if your phone asks. It opens for a moment so the other phone can find this one.</p>'); const cam = await openCamera(); try { o = await LINK.offer(ch => { room?.connect(ch); invites = invites.filter(i => i !== o); if ($('reply')) closeSheet(); toast('Player connected'); }); } catch { return problem('This browser can\'t connect phones directly. Try Safari or Chrome.', addPlayer); } finally { closeCamera(cam); }
+    if (!room) return o.stop(); invites.push(o); if (invites.length > 6) invites.shift().stop();
+    sheet(`<h2>Send a join link</h2><ol><li>Send the link to one person. Each player needs their own.</li><li>They open it, type their name and send you a reply.</li><li>Tap their reply, then come back to this page.</li></ol><button class="main" id="send">Send the link</button><label>Tapping it didn't work? Paste their reply here<input class="paste" id="reply" autocomplete="off"></label><p>Keep this page open. If it reloads, send a new link.</p><button id="x">Close</button>`);
+    $('send').dataset.link = page + o.code; $('x').onclick = closeSheet; $('send').onclick = e => share('Join my Sheng Ji game:', page + o.code, e.target); $('reply').oninput = e => { if (/#a-[\w-]{60,}/.test(e.target.value)) { gotReply(e.target.value); e.target.value = ''; } };
+  }
+  async function gotReply(text) {
+    let o = null; try { o = await takeReply(text.match(/#a-[\w-]+/)[0]); } catch { return toast("Couldn't read that reply. Ask them to send it again."); }
+    if (!o) return toast('That reply is for an older link. Send them a new one.');
+    toast('Connecting…'); setTimeout(() => { if (room && invites.includes(o)) { invites = invites.filter(i => i !== o); o.stop(); problem('The phones couldn\'t reach each other. Check that both are on the same Wi-Fi and that they kept the game open, then send a new link. Scanning codes is more dependable.', addPlayer); } }, 20000);
+  }
+  const mailbox = () => { if (!room) return; const t = store.get('reply'); if (t) { store.set('reply', null); gotReply(t); } }; // left here by the tab a reply opened in
+  addEventListener('storage', mailbox); setInterval(mailbox, 1000);
+  function passReply(text) { // this tab was opened by tapping a reply
+    if (room) { history.replaceState(null, '', location.pathname); return gotReply(text); }
+    store.set('reply', text); sheet('<h2>Reply received</h2><p id="passed">Go back to the tab where you\'re hosting the game. They\'ll be let in there.</p><button id="x">Close</button>'); $('x').onclick = closeSheet; history.replaceState(null, '', location.pathname);
+    const t = setInterval(() => { if (!$('passed')) return clearInterval(t); if (!store.get('reply')) { $('passed').textContent = 'They\'re being let in. You can close this tab and go back to your game.'; clearInterval(t); } }, 500);
+  }
+
+  async function scanPlayer() { // host: show our code, then scan theirs. The camera is off while our code is up.
     stopLink(); let over = false, stopCam = null, o = null, t = 0; linking = () => { over = true; stopCam?.(); o?.stop(); clearTimeout(t); };
     sheet('<h2>Add a player</h2><p>Allow the camera if your phone asks. It opens for a moment so the other phone can find this one.</p>'); const cam = await openCamera(); if (over) return closeCamera(cam);
     try { o = await LINK.offer(ch => { room?.connect(ch); if (over) return; stopLink(); closeSheet(); toast('Player connected'); }); } catch { stopLink(); return problem('This browser can\'t connect phones directly. Try Safari or Chrome.', addPlayer); } finally { closeCamera(cam); }
@@ -13933,7 +13966,7 @@ return { pack, unpack, offer, answer };
     const respond = async text => {
       try { a = await LINK.answer(text, ch => { if (over) return ch.close(); linking = null; stopCam?.(); closeSheet(); attach(ch); }); } catch { stopLink(); return problem('That code didn\'t work. Ask the host to press Add a player again.', () => joinGame()); }
       stopCam?.(); if (over) return a.stop(); if (location.hash) history.replaceState(null, '', location.pathname);
-      sheet(`<h2>Show this to the host</h2><p>Hold it in front of the host's camera. The game opens by itself.</p><div class="qr" id="mine">${qr(a.code)}</div><button id="redo">Scan the host's code again</button><button id="x">Cancel</button>`); $('mine').dataset.code = a.code; $('x').onclick = () => { closeSheet(); if (!M) invite(null); }; $('redo').onclick = () => joinGame();
+      sheet(`<h2>${page ? 'One more step' : 'Show this to the host'}</h2>${page ? '<button class="main" id="send">Send my reply to the host</button><p>Then come back here and keep this page open. Or, if you\'re together, hold this code in front of the host\'s camera.</p>' : '<p>Hold it in front of the host\'s camera. The game opens by itself.</p>'}<div class="qr" id="mine">${qr(a.code)}</div><button id="redo">Scan the host's code again</button><button id="x">Cancel</button>`); $('mine').dataset.code = a.code; if ($('send')) $('send').onclick = e => share('Tap this to let me into the game:', page + a.code, e.target); $('x').onclick = () => { closeSheet(); if (!M) invite(null); }; $('redo').onclick = () => joinGame();
     };
     if (offer) return respond(offer);
     sheet(`<h2>Scan the host's code</h2><p>The host presses Add a player to show it.</p><div class="cam big" id="cam"><p>Allow the camera if your phone asks.</p></div>${photo}<button id="x">Cancel</button>`); $('x').onclick = closeSheet;
@@ -14134,7 +14167,7 @@ return { pack, unpack, offer, answer };
     if (e.key === 'Enter' && V.phase === 'play' && V.turn === me && sel.size && !why()) { e.preventDefault(); move({ t: 'play', cards: [...sel] }); }
   });
   $('name').value = store.get('name') || '';
-  const fromLink = () => { if (/^#j-[\w-]+$/.test(location.hash) && body.dataset.s !== 'table' && !M) { invite(location.hash); show('multi'); } }; // opened with the phone's own camera
+  const fromLink = () => { if (/^#a-[\w-]+$/.test(location.hash)) return passReply(location.hash); if (/^#j-[\w-]+$/.test(location.hash) && body.dataset.s !== 'table' && !M) { invite(location.hash); show('multi'); } }; // opened with the phone's own camera
   invite(null); addEventListener('hashchange', fromLink); fromLink();
 }
 
