@@ -125,6 +125,7 @@ body[data-s=home] #home,body[data-s=multi] #multi,body[data-s=lobby] #lobby,body
 @media(max-height:480px){#lobby h1{display:none}#mid.end{left:34%;padding:10px 14px!important;gap:5px}}
 @media(max-height:560px) and (min-width:560px){body[data-s=lobby] #lobby{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:auto;column-gap:20px;row-gap:10px;align-content:start}#lobby>*{width:100%}#lobby h1{display:none}#seats{grid-column:1;grid-row:1/6;align-self:start}#lobby>:not(#seats,h1){grid-column:2}#add{min-height:50px}#lobby p{font-size:16px}#start{min-height:50px}}
 #box label{display:grid;gap:4px;font-size:15px}#box .paste{min-height:46px;border:1px solid #b59a86;border-radius:12px;padding:0 12px;background:#fff;color:var(--ink);font-size:16px;width:100%;user-select:text;-webkit-user-select:text}
+#box [hidden]{display:none}
 
 </style></head><body data-s="home">
 <section class="scr front" id="home">
@@ -13927,16 +13928,12 @@ return { pack, unpack, addresses, reason, offer, answer };
     if (navigator.share && matchMedia('(pointer: coarse)').matches) try { await navigator.share({ text: title, url }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
     try { await navigator.clipboard.writeText(`${title} ${url}`); toast('Copied. Paste it in a message.'); } catch { const i = document.createElement('input'); i.className = 'paste'; i.readOnly = true; i.value = url; button.after(i); i.select(); toast('Copy this link and send it'); } return true;
   }
-  function addPlayer() {
-    if (!page) return scanPlayer();
-    sheet('<h2>Add a player</h2><button class="main" id="byScan">They\'re next to me: scan codes</button><button id="byLink">Send them a join link</button><p>Everyone still has to be on the same Wi-Fi.</p><button id="x">Cancel</button>');
-    $('x').onclick = closeSheet; $('byScan').onclick = scanPlayer; $('byLink').onclick = linkPlayer;
-  }
-  async function linkPlayer() {
-    let o; sheet('<h2>Send a join link</h2><p>Allow the camera if your phone asks. It opens for a moment so the other phone can find this one.</p>'); const cam = await openCamera(); try { o = await LINK.offer(ch => { room?.connect(ch); invites = invites.filter(i => i !== o); if ($('reply')) closeSheet(); toast('Player connected'); }); } catch { return problem('This browser can\'t connect phones directly. Try Safari or Chrome.', addPlayer); } finally { closeCamera(cam); }
-    if (!room) return o.stop(); invites.push(o); if (invites.length > 6) invites.shift().stop();
-    sheet(`<h2>Send a join link</h2><ol><li>Send the link to one person. Each player needs their own.</li><li>They open it, type their name and send you a reply.</li><li>Tap their reply, then come back to this page.</li></ol><button class="main" id="send">Send the link</button><label>Tapping it didn't work? Paste their reply here<input class="paste" id="reply" autocomplete="off"></label><p>Keep this page open. If it reloads, send a new link.</p><button id="x">Close</button>`);
-    $('send').dataset.link = page + o.code; $('x').onclick = closeSheet; $('send').onclick = e => share('Join my Sheng Ji game:', page + o.code, e.target); $('reply').oninput = e => { if (/#a-[\w-]{60,}/.test(e.target.value)) { gotReply(e.target.value); e.target.value = ''; } };
+  const addPlayer = () => page ? linkPlayer() : scanPlayer(); // a link needs the page to have an address
+  async function linkPlayer() { // never asks for the camera: Android phones show their address without it, and one side's address is enough
+    let o, left = false; stopLink(); sheet('<h2>Add a player</h2><p>Making a link…</p><button id="x">Cancel</button>'); $('x').onclick = () => { left = true; closeSheet(); }; try { o = await LINK.offer(ch => { room?.connect(ch); invites = invites.filter(i => i !== o); if ($('reply')) closeSheet(); toast('Player connected'); }); } catch { return problem('This browser can\'t connect phones directly. Try Safari or Chrome.', addPlayer); }
+    if (!room || left) return o.stop(); invites.push(o); if (invites.length > 6) invites.shift().stop();
+    sheet(`<h2>Add a player</h2><ol><li>Send the link to one person. Each player needs their own.</li><li>They open it, type their name and send you a reply.</li><li>Tap their reply, then come back to this page.</li></ol><button class="main" id="send">Send the link</button><label>Tapping it didn't work? Paste their reply here<input class="paste" id="reply" autocomplete="off"></label><p>Keep this page open. If it reloads, send a new link. Everyone has to be on the same Wi-Fi.</p><button id="byScan">Use QR codes instead</button><button id="x">Close</button>`);
+    $('send').dataset.link = page + o.code; $('x').onclick = closeSheet; $('byScan').onclick = scanPlayer; $('send').onclick = e => share('Join my Sheng Ji game:', page + o.code, e.target); $('reply').oninput = e => { if (/#a-[\w-]{60,}/.test(e.target.value)) { gotReply(e.target.value); e.target.value = ''; } };
   }
   async function gotReply(text) {
     let o = null; try { o = await takeReply(text.match(/#a-[\w-]+/)[0]); } catch { return toast("Couldn't read that reply. Ask them to send it again."); }
@@ -13981,18 +13978,22 @@ return { pack, unpack, addresses, reason, offer, answer };
   const android17 = async () => { try { const d = await navigator.userAgentData.getHighEntropyValues(['platformVersion']); return d.platform === 'Android' && parseInt(d.platformVersion) >= 17; } catch { return false; } };
   async function unreachable(o) { // what to tell the host
     const { why, details } = await o.trouble(), no = await refused();
-    return { hidden: 'Neither phone could see the other\'s Wi-Fi address. Try again, and allow the camera on both phones: browsers hide the address without it.',
-      apart: 'The phones look like they\'re on different networks, even if the Wi-Fi name is the same. Check that neither is on guest Wi-Fi or a VPN, then try again.',
+    return { hidden: 'Neither phone could see the other\'s Wi-Fi address. Press Try again, choose Use QR codes instead, and allow the camera on both phones: some browsers hide the address without it.',
+      apart: 'The phones look like they\'re on different networks, even if the Wi-Fi name is the same. Check that neither is on guest Wi-Fi or a VPN, then try again. If that doesn\'t help, use QR codes and allow the camera on both phones.',
       blocked: 'Something is blocking the two phones from reaching each other. On an Android, ' + NEARBY + '. Turn off any VPN on both, check that neither is on guest Wi-Fi, and make sure they kept the game open.' }[why] + (no ? ' ' + ALLOW : '') + `</p><p id="details" style="font-size:15px">Details: ${esc(details)}.`;
   }
   function problem(text, retry) { sheet(`<h2>Not connected</h2><p>${text}</p><button class="main" id="ok">Try again</button><button id="x">Cancel</button>`); $('x').onclick = closeSheet; $('ok').onclick = retry; }
-  async function joinGame(offer) { // guest: read the host's code, then show ours
+  function joinGame(offer) { // guest: the host's link, or a scan
+    if (offer || !page) return scanHost(offer); if (!named()) return; stopLink();
+    sheet('<h2>Join a game</h2><p>Ask the host to press Add a player and send you a link. Tap it, or paste it here.</p><label>Link from the host<input class="paste" id="paste" autocomplete="off"></label><button id="byScan">Scan a QR code instead</button><button id="x">Cancel</button>');
+    $('x').onclick = closeSheet; $('byScan').onclick = () => scanHost(); $('paste').oninput = e => { const m = e.target.value.match(/#j-[\w-]{60,}/); if (m) scanHost(m[0]); };
+  }
+  async function scanHost(offer) { // answers the host's code, scanning it first if there was no link
     if (!named()) return; stopLink(); let over = false, stopCam = null, a = null; linking = () => { over = true; stopCam?.(); a?.stop(); };
     const respond = async text => {
-      let cam = null; if (offer) { sheet('<h2>Join game</h2><p>Allow the camera if your phone asks. It opens for a moment so the two phones can find each other.</p><button id="x">Cancel</button>'); $('x').onclick = closeSheet; cam = await openCamera(); if (over) return closeCamera(cam); }
-      try { a = await LINK.answer(text, ch => { if (over) return ch.close(); linking = null; stopCam?.(); closeSheet(); attach(ch); }); } catch { stopLink(); return problem('That code didn\'t work. Ask the host to press Add a player again.', () => joinGame()); } finally { closeCamera(cam); }
+      try { a = await LINK.answer(text, ch => { if (over) return ch.close(); linking = null; stopCam?.(); closeSheet(); attach(ch); }); } catch { stopLink(); return problem('That code didn\'t work. Ask the host to press Add a player again.', () => joinGame()); }
       stopCam?.(); if (over) return a.stop(); const no = await refused(), tip = await android17(); if (over) return a.stop(); if (location.hash) history.replaceState(null, '', location.pathname);
-      sheet(`<h2>${page ? 'One more step' : 'Show this to the host'}</h2>${page ? '<button class="main" id="send">Send my reply to the host</button><p>Then come back here and keep this page open. Or, if you\'re together, hold this code in front of the host\'s camera.</p>' : '<p>Hold it in front of the host\'s camera. The game opens by itself.</p>'}${no ? `<p><b>${ALLOW}</b></p>` : ''}<div class="qr" id="mine">${qr(a.code)}</div>${tip ? `<p style="font-size:15px">Not connecting? On this phone, ${NEARBY}. Then join again.</p>` : ''}<button id="redo">Scan the host's code again</button><button id="x">Cancel</button>`); $('mine').dataset.code = a.code; if ($('send')) $('send').onclick = e => share('Tap this to let me into the game:', page + a.code, e.target); $('x').onclick = () => { closeSheet(); if (!M) invite(null); }; $('redo').onclick = () => joinGame();
+      sheet(`<h2>${page ? 'One more step' : 'Show this to the host'}</h2>${page ? '<button class="main" id="send">Send my reply to the host</button><p>Then come back here and keep this page open. The game opens by itself.</p>' : '<p>Hold it in front of the host\'s camera. The game opens by itself.</p>'}${no ? `<p><b>${ALLOW}</b></p>` : ''}${offer ? '<button id="show">Show a QR code instead</button>' : ''}<div class="qr" id="mine"${offer ? ' hidden' : ''}>${qr(a.code)}</div>${tip ? `<p style="font-size:15px">Not connecting? On this phone, ${NEARBY}. Then join again.</p>` : ''}${offer ? '' : '<button id="redo">Scan the host\'s code again</button>'}<button id="x">Cancel</button>`); $('mine').dataset.code = a.code; if ($('send')) $('send').onclick = e => share('Tap this to let me into the game:', page + a.code, e.target); $('x').onclick = () => { closeSheet(); if (!M) invite(null); }; if ($('redo')) $('redo').onclick = () => scanHost(); if ($('show')) $('show').onclick = e => { $('mine').hidden = false; e.target.remove(); };
     };
     if (offer) return respond(offer);
     sheet(`<h2>Scan the host's code</h2><p>The host presses Add a player to show it.</p><div class="cam big" id="cam"><p>Allow the camera if your phone asks.</p></div>${photo}<button id="x">Cancel</button>`); $('x').onclick = closeSheet;
