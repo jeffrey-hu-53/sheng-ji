@@ -13976,11 +13976,14 @@ return { pack, unpack, addresses, reason, offer, answer };
   // Chrome can refuse a page the local network, and then nothing connects.
   const refused = async () => { try { return (await navigator.permissions.query({ name: 'local-network' })).state === 'denied'; } catch { return false; } };
   const ALLOW = 'This browser may be blocking the game from your Wi-Fi. In its settings for this site, allow Local network.';
+  // Android 17 blocks apps from the local network until they get "Nearby devices", and Chrome doesn't ask for it here: connecting just fails.
+  const NEARBY = 'open the phone\'s Settings, then Apps, Chrome, Permissions, Nearby devices, and choose Allow';
+  const android17 = async () => { try { const d = await navigator.userAgentData.getHighEntropyValues(['platformVersion']); return d.platform === 'Android' && parseInt(d.platformVersion) >= 17; } catch { return false; } };
   async function unreachable(o) { // what to tell the host
     const { why, details } = await o.trouble(), no = await refused();
     return { hidden: 'Neither phone could see the other\'s Wi-Fi address. Try again, and allow the camera on both phones: browsers hide the address without it.',
       apart: 'The phones look like they\'re on different networks, even if the Wi-Fi name is the same. Check that neither is on guest Wi-Fi or a VPN, then try again.',
-      blocked: 'Something is blocking the two phones from reaching each other. Turn off any VPN on both, check that neither is on guest Wi-Fi, and make sure they kept the game open.' }[why] + (no ? ' ' + ALLOW : '') + `</p><p id="details" style="font-size:15px">Details: ${esc(details)}.`;
+      blocked: 'Something is blocking the two phones from reaching each other. On an Android, ' + NEARBY + '. Turn off any VPN on both, check that neither is on guest Wi-Fi, and make sure they kept the game open.' }[why] + (no ? ' ' + ALLOW : '') + `</p><p id="details" style="font-size:15px">Details: ${esc(details)}.`;
   }
   function problem(text, retry) { sheet(`<h2>Not connected</h2><p>${text}</p><button class="main" id="ok">Try again</button><button id="x">Cancel</button>`); $('x').onclick = closeSheet; $('ok').onclick = retry; }
   async function joinGame(offer) { // guest: read the host's code, then show ours
@@ -13988,8 +13991,8 @@ return { pack, unpack, addresses, reason, offer, answer };
     const respond = async text => {
       let cam = null; if (offer) { sheet('<h2>Join game</h2><p>Allow the camera if your phone asks. It opens for a moment so the two phones can find each other.</p><button id="x">Cancel</button>'); $('x').onclick = closeSheet; cam = await openCamera(); if (over) return closeCamera(cam); }
       try { a = await LINK.answer(text, ch => { if (over) return ch.close(); linking = null; stopCam?.(); closeSheet(); attach(ch); }); } catch { stopLink(); return problem('That code didn\'t work. Ask the host to press Add a player again.', () => joinGame()); } finally { closeCamera(cam); }
-      stopCam?.(); if (over) return a.stop(); const no = await refused(); if (over) return a.stop(); if (location.hash) history.replaceState(null, '', location.pathname);
-      sheet(`<h2>${page ? 'One more step' : 'Show this to the host'}</h2>${page ? '<button class="main" id="send">Send my reply to the host</button><p>Then come back here and keep this page open. Or, if you\'re together, hold this code in front of the host\'s camera.</p>' : '<p>Hold it in front of the host\'s camera. The game opens by itself.</p>'}${no ? `<p><b>${ALLOW}</b></p>` : ''}<div class="qr" id="mine">${qr(a.code)}</div><button id="redo">Scan the host's code again</button><button id="x">Cancel</button>`); $('mine').dataset.code = a.code; if ($('send')) $('send').onclick = e => share('Tap this to let me into the game:', page + a.code, e.target); $('x').onclick = () => { closeSheet(); if (!M) invite(null); }; $('redo').onclick = () => joinGame();
+      stopCam?.(); if (over) return a.stop(); const no = await refused(), tip = await android17(); if (over) return a.stop(); if (location.hash) history.replaceState(null, '', location.pathname);
+      sheet(`<h2>${page ? 'One more step' : 'Show this to the host'}</h2>${page ? '<button class="main" id="send">Send my reply to the host</button><p>Then come back here and keep this page open. Or, if you\'re together, hold this code in front of the host\'s camera.</p>' : '<p>Hold it in front of the host\'s camera. The game opens by itself.</p>'}${no ? `<p><b>${ALLOW}</b></p>` : ''}<div class="qr" id="mine">${qr(a.code)}</div>${tip ? `<p style="font-size:15px">Not connecting? On this phone, ${NEARBY}. Then join again.</p>` : ''}<button id="redo">Scan the host's code again</button><button id="x">Cancel</button>`); $('mine').dataset.code = a.code; if ($('send')) $('send').onclick = e => share('Tap this to let me into the game:', page + a.code, e.target); $('x').onclick = () => { closeSheet(); if (!M) invite(null); }; $('redo').onclick = () => joinGame();
     };
     if (offer) return respond(offer);
     sheet(`<h2>Scan the host's code</h2><p>The host presses Add a player to show it.</p><div class="cam big" id="cam"><p>Allow the camera if your phone asks.</p></div>${photo}<button id="x">Cancel</button>`); $('x').onclick = closeSheet;
