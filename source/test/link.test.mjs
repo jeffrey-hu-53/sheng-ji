@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pack, unpack, addresses, reason } from '../src/link.mjs';
 
-const sdp = addresses => `a=ice-ufrag:x7Yp\r\na=ice-pwd:qWmN3kd82LsPzX0vBnT5rYhC\r\na=fingerprint:sha-256 ${Array(32).fill('AB').join(':')}\r\n` + addresses.map((a, i) => `a=candidate:${i} 1 udp 2113937151 ${a} ${50000 + i} typ host\r\n`).join('');
+const sdp = addresses => `a=ice-ufrag:x7Yp\r\na=ice-pwd:${'x'.repeat(24)}\r\na=fingerprint:sha-256 ${Array(32).fill('AB').join(':')}\r\n` + addresses.map((a, i) => `a=candidate:${i} 1 udp 2113937151 ${a} ${50000 + i} typ host\r\n`).join('');
 const kept = addresses => unpack(pack(sdp(addresses), [7, 9]), 'offer').cands.map(c => c.candidate.split(' ')[4]);
 const SIX = ['fd12:3456:789a:1:1c2b:8f3e:aa10:77c1', '2601:647:5a80:1f30:c4d:91ab:77e2:3f10', '2607:fb91:14c3:8a2e:9d1b:44f0:2c7a:e18b'];
 
