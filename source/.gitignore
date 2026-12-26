@@ -1,0 +1,3 @@
+node_modules/
+# made by scripts/build.mjs, for the tests
+src/rules.mjs

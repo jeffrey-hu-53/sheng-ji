@@ -1,0 +1,9 @@
+{
+  "name": "sheng-ji",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "npm run build && node --test test/table.test.mjs test/link.test.mjs"
+  }
+}

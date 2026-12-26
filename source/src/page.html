@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Sheng Ji</title>
+<meta name="claude:search" content="Sheng Ji (Tractor, 升级, 40 points), a four-player Chinese trick-taking card game with one deck. Single player: one person with a bot partner against two bots, with hints and a saved game. Multiplayer: two to four phones on the same Wi-Fi, connected by scanning codes. The bots look ahead before every card and are hard to beat. Red lacquer table with cream cards.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#8f1d1b"><style>
+/*CSS*/
+</style></head><body data-s="home">
+<section class="scr front" id="home">
+  <div id="fan" aria-hidden="true"></div>
+  <header><h1 class="zh">升级</h1><p>Sheng Ji</p></header>
+  <div class="menu">
+    <button class="main" id="bSolo">Single player</button>
+    <button id="bMulti">Multiplayer</button>
+    <div class="two"><button class="quiet" id="bRules">How to play</button><button class="quiet" id="bSet">Settings</button></div>
+  </div>
+  <p class="off">Play on your own with bots, or with up to three others on the same Wi-Fi.</p>
+</section>
+<section class="scr front" id="multi">
+  <header><h1 class="zh">升级</h1><p id="tag">Multiplayer</p></header>
+  <div class="menu">
+    <label>Your name<input id="name" maxlength="14" autocomplete="given-name" enterkeyhint="done"></label>
+    <button class="main" id="bHost">Host game</button>
+    <button id="bJoin">Join game</button>
+    <button class="quiet" id="bResume" hidden>Continue the game you hosted</button>
+    <button class="quiet" id="bBack">Back</button>
+  </div>
+  <p class="off">Everyone needs to be on the same Wi-Fi.</p>
+</section>
+<section class="scr" id="lobby">
+  <h1>Choose your seats</h1>
+  <button class="main" id="add">Add a player</button>
+  <div id="seats"></div>
+  <p id="lNote"></p>
+  <button class="main" id="start">Play</button>
+  <div class="two"><button class="quiet" id="lSet">Settings</button><button class="quiet" id="lQuit">Leave</button></div>
+</section>
+<section class="scr" id="table">
+  <div id="bar"><dl><div><dt>Trump</dt><dd id="iT"></dd></div><div id="pts"><dt id="iPl">Points</dt><dd id="iP"></dd></div></dl>
+    <dl id="lv"><div class="ours"><dt><span class="lg">Our level</span><span class="sh">Us</span></dt><dd id="iUs"></dd></div><div class="theirs"><dt><span class="lg">Their level</span><span class="sh">Them</span></dt><dd id="iThem"></dd></div></dl>
+    <button class="quiet" id="bLast">Last trick</button><button class="quiet" id="bMenu">Menu</button></div>
+  <div id="side"></div>
+  <div id="felt"></div>
+  <div id="tray"><div id="acts"></div><div id="hand"></div></div>
+</section>
+<div id="toast" role="status"></div>
+<div id="net" role="status">Connection to the host was lost. <button class="main" id="again" style="min-height:42px;margin-left:8px">Join again</button></div>
+<div id="sheet" role="dialog" aria-modal="true"><div id="box"></div></div>
+<!--SCRIPTS-->
+</body></html>
